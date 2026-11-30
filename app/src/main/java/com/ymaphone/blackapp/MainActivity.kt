@@ -448,8 +448,7 @@ class MainActivity : Activity() {
         val locationOk = hasLocation()
         val ok = when (code) {
             1 -> locationOk
-            2 -> locationOk && checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
-                checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+            2 -> locationOk && checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
             3 -> checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
             else -> false
         }
@@ -535,8 +534,6 @@ class MainActivity : Activity() {
             runOnUiThread {
                 currentAddress = address ?: "לא התקבלה כתובת רחוב מדויקת; המיקום יישלח לפי GPS"
                 done()
-                if (pageIsMap) mapPage()
-                else if (currentLocation != null && isHomeVisible()) home()
             }
         }
     }
