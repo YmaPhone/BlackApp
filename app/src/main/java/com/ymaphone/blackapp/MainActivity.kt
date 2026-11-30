@@ -24,6 +24,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -132,7 +133,7 @@ class MainActivity : Activity() {
         val scroll = ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(black)
-            addView(content, ScrollView.LayoutParams(-1, -2))
+            addView(content, ViewGroup.LayoutParams(-1, -2))
         }
         setContentView(scroll)
     }
@@ -292,24 +293,23 @@ class MainActivity : Activity() {
 
         root.addView(button("שמירת ההגדרות", true) {
             val clean = cleanPhone(phone.text.toString())
-            if (clean.isNotBlank() && clean.count { it.isDigit() } < 7) {
-                toast("מספר החיוג קצר מדי")
-                return@button
-            }
+            val invalidPhone = clean.isNotBlank() && clean.count { it.isDigit() } < 7
             val badLine = contactField.text.toString().lines().any { line ->
                 line.isNotBlank() && cleanPhone(line.substringAfter("|", line)).count { it.isDigit() } < 7
             }
-            if (badLine) {
-                toast("בדוק את מספרי הטלפון של אנשי הקשר")
-                return@button
+            when {
+                invalidPhone -> toast("מספר החיוג קצר מדי")
+                badLine -> toast("בדוק את מספרי הטלפון של אנשי הקשר")
+                else -> {
+                    prefs.edit()
+                        .putString("call_number", clean)
+                        .putString("recipients", contactField.text.toString().trim())
+                        .putString("message_template", messageField.text.toString().trim().ifBlank { defaultMessage })
+                        .apply()
+                    toast("ההגדרות נשמרו")
+                    home()
+                }
             }
-            prefs.edit()
-                .putString("call_number", clean)
-                .putString("recipients", contactField.text.toString().trim())
-                .putString("message_template", messageField.text.toString().trim().ifBlank { defaultMessage })
-                .apply()
-            toast("ההגדרות נשמרו")
-            home()
         })
         gap(root, 10)
         root.addView(text("יש לבדוק מראש שהמכשיר תומך בשיחות וב-SMS ושכל המספרים נכונים.", 11f, gray))
