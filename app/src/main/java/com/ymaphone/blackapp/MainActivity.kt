@@ -287,9 +287,9 @@ class MainActivity : Activity() {
         root.addView(phone, LinearLayout.LayoutParams(-1, d(54)))
         gap(root, 16)
 
-        root.addView(text("אנשי קשר לקבלת SMS", 15f, white, true))
+        root.addView(text("אנשי קשר לקבלת SMS (נפרד ממספר החיוג)", 15f, white, true))
         gap(root, 6)
-        root.addView(text("שורה לכל איש קשר בפורמט: שם|מספר טלפון. לדוגמה: אמא|0501234567", 12f, silver))
+        root.addView(text("אפשר להוסיף כמה נמענים, אחד בכל שורה. כתוב שם|מספר או רק מספר. לדוגמה:\\nאמא|0501234567\\nאבא|0527654321", 12f, silver))
         gap(root, 6)
         val contactField = edit(prefs.getString("recipients", "").orEmpty(), "אמא|0501234567", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE, true)
         root.addView(contactField, LinearLayout.LayoutParams(-1, d(110)))
@@ -461,7 +461,7 @@ class MainActivity : Activity() {
         val locationOk = hasLocation()
         val ok = when (code) {
             1 -> locationOk
-            2 -> locationOk && checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
+            2 -> locationOk && checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED && checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
             3 -> checkSelfPermission(Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED
             else -> false
         }
@@ -529,15 +529,19 @@ class MainActivity : Activity() {
                 if (!Geocoder.isPresent()) null else {
                     val geocoder = Geocoder(this, Locale("he", "IL"))
                     @Suppress("DEPRECATION")
-                    val found: List<Address>? = geocoder.getFromLocation(location.latitude, location.longitude, 1)
-                    val item = found?.firstOrNull()
+                    val found: List<Address>? = geocoder.getFromLocation(location.latitude, location.longitude, 3)
+                    val item = found?.firstOrNull { !it.thoroughfare.isNullOrBlank() && !it.subThoroughfare.isNullOrBlank() }
+                        ?: found?.firstOrNull { !it.thoroughfare.isNullOrBlank() }
+                        ?: found?.firstOrNull()
                     if (item == null) null else {
                         val street = item.thoroughfare?.takeIf { it.isNotBlank() }
                         val number = item.subThoroughfare?.takeIf { it.isNotBlank() }
                         val city = (item.locality ?: item.subAdminArea ?: item.adminArea)?.takeIf { it.isNotBlank() }
+                        val neighborhood = item.subLocality?.takeIf { it.isNotBlank() }
                         val line = listOfNotNull(street, number).joinToString(" ")
+                        val parts = listOfNotNull(line.takeIf { it.isNotBlank() }, neighborhood, city).distinct()
                         when {
-                            line.isNotBlank() && city != null -> "$line, $city"
+                            parts.isNotEmpty() -> parts.joinToString(", ")
                             !item.getAddressLine(0).isNullOrBlank() -> item.getAddressLine(0)
                             else -> null
                         }
