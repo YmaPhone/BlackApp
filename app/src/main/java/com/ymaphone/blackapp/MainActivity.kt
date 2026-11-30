@@ -46,12 +46,12 @@ class MainActivity : Activity() {
     private var pageIsMap = false
     private var pendingAction: (() -> Unit)? = null
 
-    private val black = Color.BLACK
-    private val dark = Color.rgb(22, 22, 22)
-    private val panel = Color.rgb(38, 38, 38)
-    private val gray = Color.rgb(77, 77, 77)
-    private val silver = Color.rgb(153, 153, 153)
-    private val pale = Color.rgb(230, 230, 230)
+    private private val black = Color.rgb(5, 5, 7)
+    private val dark = Color.rgb(15, 15, 18)
+    private val panel = Color.rgb(29, 29, 34)
+    private val gray = Color.rgb(64, 64, 72)
+    private val silver = Color.rgb(165, 165, 175)
+    private val pale = Color.rgb(242, 242, 248)
     private val white = Color.WHITE
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -261,7 +261,7 @@ class MainActivity : Activity() {
                 settings.domStorageEnabled = true
                 settings.loadsImagesAutomatically = true
                 webViewClient = WebViewClient()
-                loadDataWithBaseURL("https://cdn.jsdelivr.net/", html, "text/html", "UTF-8", null)
+                loadDataWithBaseURL("https://www.govmap.gov.il/", html, "text/html", "UTF-8", null)
             }
             root.addView(web, LinearLayout.LayoutParams(-1, d(350)))
             gap(root, 8)
@@ -359,7 +359,7 @@ class MainActivity : Activity() {
         }
         permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS), 2) {
-            getLocation { emergencyConfirmation(number) }
+            getLocation { doEmergency(number) }
         }
     }
 
@@ -379,7 +379,7 @@ class MainActivity : Activity() {
             AlertDialog.Builder(this).setTitle("לא התקבל מיקום")
                 .setMessage("כדי למנוע שליחת מיקום שגוי, לא יישלח SMS. אפשר לחייג ללא מיקום.")
                 .setNegativeButton("ביטול", null)
-                .setPositiveButton("לחייג בכל זאת") { _, _ -> speakAndCall(number) }.show()
+                .setPositiveButton("לחייג בכל זאת") { _, _ -> call(number) }.show()
             return
         }
         val map = "https://maps.google.com/?q=${loc.latitude},${loc.longitude}"
@@ -412,7 +412,7 @@ class MainActivity : Activity() {
             else -> "ניסיון שליחה: $sent הצליחו, $failed נכשלו."
         }
         toast(status)
-        speakAndCall(number)
+        call(number)
     }
 
     private fun speakAndCall(number: String) {
