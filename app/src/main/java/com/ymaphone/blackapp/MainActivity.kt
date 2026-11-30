@@ -294,14 +294,14 @@ class MainActivity : Activity() {
             val clean = cleanPhone(phone.text.toString())
             if (clean.isNotBlank() && clean.count { it.isDigit() } < 7) {
                 toast("מספר החיוג קצר מדי")
-                return@setOnClickListener
+                return@button
             }
             val badLine = contactField.text.toString().lines().any { line ->
                 line.isNotBlank() && cleanPhone(line.substringAfter("|", line)).count { it.isDigit() } < 7
             }
             if (badLine) {
                 toast("בדוק את מספרי הטלפון של אנשי הקשר")
-                return@setOnClickListener
+                return@button
             }
             prefs.edit()
                 .putString("call_number", clean)
@@ -541,7 +541,6 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun isHomeVisible(): Boolean = !pageIsMap
 
     private fun recipients(): List<Pair<String, String>> =
         prefs.getString("recipients", "").orEmpty().lines().mapNotNull { line ->
