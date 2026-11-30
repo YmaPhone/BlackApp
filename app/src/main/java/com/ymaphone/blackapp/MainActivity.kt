@@ -46,7 +46,7 @@ class MainActivity : Activity() {
     private var pageIsMap = false
     private var pendingAction: (() -> Unit)? = null
 
-    private private val black = Color.rgb(5, 5, 7)
+    private val black = Color.rgb(5, 5, 7)
     private val dark = Color.rgb(15, 15, 18)
     private val panel = Color.rgb(29, 29, 34)
     private val gray = Color.rgb(64, 64, 72)
