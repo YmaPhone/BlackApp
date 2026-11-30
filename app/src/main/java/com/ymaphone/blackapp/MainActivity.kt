@@ -244,21 +244,34 @@ class MainActivity : Activity() {
             val lon = String.format(Locale.US, "%.6f", loc.longitude)
             val html = """
                 <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+                <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
                 <style>html,body,#map{height:100%;margin:0;background:#111}.leaflet-control-attribution{background:#000b!important;color:#aaa!important}.leaflet-control-attribution a{color:#ddd!important}</style>
-                </head><body><div id="map"></div><script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-                <script>const m=L.map('map').setView([$lat,$lon],17);L.tileLayer('https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{maxZoom:20,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(m);L.circleMarker([$lat,$lon],{radius:9,color:'#fff',weight:3,fillColor:'#000',fillOpacity:1}).addTo(m);</script>
-                </body></html>
+                </head><body><div id="map"></div><script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+                <script>
+                try {
+                  const m=L.map('map',{zoomControl:true}).setView([$lat,$lon],18);
+                  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:20,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(m);
+                  L.marker([$lat,$lon]).addTo(m).bindPopup('המיקום שלך').openPopup();
+                } catch(e) { document.body.innerHTML='<div style="color:white;padding:20px;font-family:sans-serif">לא ניתן לטעון מפה. השתמש בכפתור פתיחת מפה חיצונית.</div>'; }
+                </script></body></html>
             """.trimIndent()
             val web = WebView(this).apply {
                 setBackgroundColor(dark)
                 settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.loadsImagesAutomatically = true
                 webViewClient = WebViewClient()
-                loadDataWithBaseURL("https://appassets.androidplatform.net/", html, "text/html", "UTF-8", null)
+                loadDataWithBaseURL("https://cdn.jsdelivr.net/", html, "text/html", "UTF-8", null)
             }
             root.addView(web, LinearLayout.LayoutParams(-1, d(350)))
             gap(root, 8)
-            root.addView(text("המפה דורשת חיבור לאינטרנט. © OpenStreetMap, CARTO", 11f, gray))
+            root.addView(button("פתיחת המפה באפליקציית מפות", false) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lon")))
+                } catch (_: Exception) { toast("לא ניתן לפתוח מפה חיצונית") }
+            })
+            gap(root, 8)
+            root.addView(text("המפה אינה דורשת מפתח API. נדרשת גישה לאינטרנט. © OpenStreetMap, CARTO", 11f, gray))
         }
         gap(root, 14)
         root.addView(button("חזרה למסך הראשי") { home() })
@@ -293,9 +306,9 @@ class MainActivity : Activity() {
 
         root.addView(button("שמירת ההגדרות", true) {
             val clean = cleanPhone(phone.text.toString())
-            val invalidPhone = clean.isNotBlank() && clean.count { it.isDigit() } < 7
+            val invalidPhone = clean.isNotBlank() && clean.filter { it.isDigit() }.length < 4
             val badLine = contactField.text.toString().lines().any { line ->
-                line.isNotBlank() && cleanPhone(line.substringAfter("|", line)).count { it.isDigit() } < 7
+                line.isNotBlank() && cleanPhone(line.substringAfter("|", line)).filter { it.isDigit() }.length < 7
             }
             when {
                 invalidPhone -> toast("מספר החיוג קצר מדי")
@@ -337,7 +350,7 @@ class MainActivity : Activity() {
 
     private fun startEmergency() {
         val number = cleanPhone(prefs.getString("call_number", "").orEmpty())
-        if (number.count { it.isDigit() } < 7) {
+        if (number.filter { it.isDigit() }.length < 4) {
             AlertDialog.Builder(this).setTitle("צריך להגדיר מספר לחיוג")
                 .setMessage("הגדר מספר טלפון בהגדרות לפני השימוש בכפתור החירום.")
                 .setNegativeButton("ביטול", null)
@@ -550,6 +563,6 @@ class MainActivity : Activity() {
             }
         }.distinctBy { it.second }
 
-    private fun cleanPhone(value: String) = value.trim().replace(Regex("[^0-9+]"), "")
+    private fun cleanPhone(value: String) = value.trim().replace(Regex("[^0-9+*#]"), "")
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 }
