@@ -28,6 +28,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import org.osmdroid.config.Configuration
+import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 import java.util.Locale
 import java.util.concurrent.Executors
 
@@ -38,6 +43,8 @@ class MainActivity : Activity() {
     private var currentLocation: Location? = null
     private var currentAddress = "המיקום עדיין לא עודכן"
     private var pendingAction: (() -> Unit)? = null
+    private var mapView: MapView? = null
+    private var locationMarker: Marker? = null
 
     private val black = Color.rgb(5, 5, 7)
     private val dark = Color.rgb(15, 15, 18)
@@ -52,14 +59,12 @@ class MainActivity : Activity() {
         window.statusBarColor = black
         window.navigationBarColor = black
         locations = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        tts = TextToSpeech(this) { result ->
-            ttsReady = result == TextToSpeech.SUCCESS
-            if (ttsReady) tts?.language = Locale("he", "IL")
-        }
+        Configuration.getInstance().userAgentValue = packageName
         home()
     }
 
     override fun onDestroy() {
+        mapView?.onDetach()
         io.shutdownNow()
         super.onDestroy()
     }
@@ -180,6 +185,8 @@ class MainActivity : Activity() {
             addView(button("עדכון המיקום עכשיו", true) { getLocation { home() } })
         }
         card(root, addressBox)
+        gap(root, 12)
+        root.addView(button("פתיחת מפה של המיקום שלי") { mapScreen() })
         gap(root, 14)
 
         val number = prefs.getString("call_number", "").orEmpty().ifBlank { "טרם הוגדר" }
@@ -198,8 +205,84 @@ class MainActivity : Activity() {
         show(root)
     }
 
+
+    private fun mapScreen() {
+        val root = page("המיקום שלי", true)
+        root.addView(text("מפה חיה עם סימון המיקום הנוכחי", 14f, silver))
+        gap(root, 10)
+        val map = MapView(this).apply {
+            setTileSource(XYTileSource(
+                "CartoDark", 0, 19, 256, ".png",
+                arrayOf("https://basemaps.cartocdn.com/dark_all/"),
+                "© OpenStreetMap contributors © CARTO"
+            ))
+            setMultiTouchControls(true)
+            controller.setZoom(15.5)
+            setBuiltInZoomControls(false)
+            setTilesScaledToDpi(true)
+        }
+        mapView?.onDetach()
+        mapView = map
+        val mapContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = shape(dark, 18, gray)
+            clipToOutline = true
+            addView(map, LinearLayout.LayoutParams(-1, d(390)))
+            addView(text("© OpenStreetMap contributors · © CARTO", 10f, silver).apply {
+                gravity = Gravity.CENTER
+                setPadding(d(8), d(6), d(8), d(6))
+            })
+        }
+        root.addView(mapContainer, LinearLayout.LayoutParams(-1, -2))
+        gap(root, 12)
+        root.addView(text(currentAddress, 14f, white))
+        gap(root, 10)
+        root.addView(button("עדכון המיקום והסימון במפה", true) {
+            if (!hasLocation()) {
+                permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1) {
+                    getLocation { updateMapMarker(map) }
+                }
+            } else getLocation { updateMapMarker(map) }
+        })
+        gap(root, 8)
+        root.addView(text("המפה זקוקה לחיבור לאינטרנט כדי לטעון את האריחים. אפשר להזיז, להגדיל ולהקטין אותה.", 12f, silver))
+        show(root)
+        val loc = currentLocation
+        if (loc != null) updateMapMarker(map)
+        else if (hasLocation()) getLocation { updateMapMarker(map) }
+    }
+
+    private fun updateMapMarker(map: MapView) {
+        val loc = currentLocation
+        if (loc == null) {
+            toast("לא התקבל מיקום. בדוק שה-GPS פעיל ונסה שוב.")
+            return
+        }
+        val point = GeoPoint(loc.latitude, loc.longitude)
+        map.controller.animateTo(point)
+        map.controller.setZoom(17.0)
+        locationMarker?.let { map.overlays.remove(it) }
+        locationMarker = Marker(map).apply {
+            position = point
+            title = "המיקום הנוכחי שלך"
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+        }
+        locationMarker?.let { map.overlays.add(it) }
+        map.invalidate()
+        toast("המיקום עודכן במפה")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        mapView?.onResume()
+    }
+
+    override fun onPause() {
+        mapView?.onPause()
+        super.onPause()
+    }
+
     private fun settings() {
-        pageIsMap = false
         val root = page("הגדרות חירום", true)
         root.addView(text("המספר שאליו האפליקציה תחייג", 15f, white, true))
         gap(root, 6)
