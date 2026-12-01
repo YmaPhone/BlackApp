@@ -19,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
+import android.os.Handler
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
     private var mapView: MapView? = null
     private var locationMarker: Marker? = null
     private var locationRequestInProgress = false
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val black = Color.rgb(5, 5, 7)
     private val dark = Color.rgb(15, 15, 18)
@@ -107,7 +109,14 @@ class MainActivity : Activity() {
             background = shape(if (primary) pale else panel, 16, if (primary) null else gray)
             setPadding(d(12), d(12), d(12), d(12))
             minHeight = d(52)
-            setOnClickListener { vibrateIfEnabled(); click() }
+            isHapticFeedbackEnabled = true
+            setOnClickListener {
+                if (prefs.getBoolean("haptic_enabled", true)) {
+                    vibrateIfEnabled()
+                    performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                }
+                click()
+            }
         }
 
     private fun vibrateIfEnabled() {
@@ -120,10 +129,12 @@ class MainActivity : Activity() {
                 getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
             }
             if (vibrator.hasVibrator()) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vibrator.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE))
-                else @Suppress("DEPRECATION") vibrator.vibrate(35)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vibrator.vibrate(VibrationEffect.createOneShot(65, VibrationEffect.DEFAULT_AMPLITUDE))
+                else @Suppress("DEPRECATION") vibrator.vibrate(65)
             }
-        } catch (_: Exception) { }
+        } catch (_: Exception) {
+            try { window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } catch (_: Exception) { }
+        }
     }
 
     private fun page(title: String, back: Boolean = false): LinearLayout {
@@ -187,7 +198,14 @@ class MainActivity : Activity() {
                 setStroke(d(3), pale)
             }
             elevation = d(10).toFloat()
-            setOnClickListener { vibrateIfEnabled(); startEmergency() }
+            isHapticFeedbackEnabled = true
+            setOnClickListener {
+                if (prefs.getBoolean("haptic_enabled", true)) {
+                    vibrateIfEnabled()
+                    performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                }
+                startEmergency()
+            }
         }
         sos.addView(help, LinearLayout.LayoutParams(d(218), d(218)))
         gap(sos, 16)
@@ -233,6 +251,16 @@ class MainActivity : Activity() {
         val map = MapView(this).apply {
             setTileSource(org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
+            isClickable = true
+            isLongClickable = true
+            isFocusable = true
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_POINTER_DOWN -> view.parent?.requestDisallowInterceptTouchEvent(true)
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> view.parent?.requestDisallowInterceptTouchEvent(false)
+                }
+                false
+            }
             controller.setZoom(15.5)
             setBuiltInZoomControls(false)
             setTilesScaledToDpi(true)
@@ -336,6 +364,8 @@ class MainActivity : Activity() {
             prefs.edit().putBoolean("haptic_enabled", !prefs.getBoolean("haptic_enabled", true)).apply()
             settings()
         })
+        gap(root, 8)
+        root.addView(button("בדיקת רטט") { vibrateIfEnabled(); toast(if (prefs.getBoolean("haptic_enabled", true)) "נשלחה בקשת רטט. אם לא מרגישים, בדוק שהרטט במכשיר מופעל." else "הפעל תחילה את הרטט בהגדרות האפליקציה.") })
         gap(root, 18)
         root.addView(text("המספר שאליו האפליקציה תחייג", 15f, white, true))
         gap(root, 6)
@@ -551,15 +581,35 @@ class MainActivity : Activity() {
         }
         locationRequestInProgress = true
         var completed = false
+        val timeout = Runnable {
+            if (!completed) {
+                completed = true
+                locationRequestInProgress = false
+                toast("קבלת המיקום מתעכבת. בדוק GPS ונסה שוב.")
+                if (!isFinishing && !isDestroyed) done(null)
+            }
+        }
+        mainHandler.postDelayed(timeout, 15000L)
         fun finish(found: Location?) {
             if (completed) return
             completed = true
+            mainHandler.removeCallbacks(timeout)
             locationRequestInProgress = false
-            if (found != null) resolveAddress(found) {
-                if (!isFinishing && !isDestroyed) done(currentLocation)
+            if (found != null && !isFinishing && !isDestroyed) {
+                try {
+                    resolveAddress(found) {
+                        if (!isFinishing && !isDestroyed) done(currentLocation)
+                    }
+                } catch (_: Exception) {
+                    currentLocation = found
+                    currentAddress = "מיקום GPS: " + String.format(Locale.US, "%.6f", found.latitude) + ", " + String.format(Locale.US, "%.6f", found.longitude)
+                    if (!isFinishing && !isDestroyed) done(found)
+                }
             } else {
-                toast("לא התקבל מיקום חדש. בדוק שה-GPS פעיל ונסה שוב.")
-                done(null)
+                if (!isFinishing && !isDestroyed) {
+                    toast("לא התקבל מיקום חדש. בדוק שה-GPS פעיל ונסה שוב.")
+                    done(null)
+                }
             }
         }
         val requestProvider = providers.first()
@@ -604,20 +654,14 @@ class MainActivity : Activity() {
         }
         if (!Geocoder.isPresent()) { finish(null); return }
         try {
-            val geocoder = Geocoder(this, Locale("he", "IL"))
-            if (Build.VERSION.SDK_INT >= 33) {
-                geocoder.getFromLocation(location.latitude, location.longitude, 5, object : Geocoder.GeocodeListener {
-                    override fun onGeocode(results: MutableList<Address>) { finish(formatAddress(results, coordinates)) }
-                    override fun onError(errorMessage: String?) { finish(null) }
-                })
-            } else {
-                io.execute {
-                    val found = try {
-                        @Suppress("DEPRECATION")
-                        geocoder.getFromLocation(location.latitude, location.longitude, 5)
-                    } catch (_: Exception) { null }
-                    finish(formatAddress(found, coordinates))
-                }
+            io.execute {
+                val address = try {
+                    val geocoder = Geocoder(applicationContext, Locale("he", "IL"))
+                    @Suppress("DEPRECATION")
+                    val found = geocoder.getFromLocation(location.latitude, location.longitude, 3)
+                    formatAddress(found, coordinates)
+                } catch (_: Exception) { null }
+                finish(address)
             }
         } catch (_: Exception) { finish(null) }
     }
