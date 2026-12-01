@@ -20,13 +20,9 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
 import android.telephony.SmsManager
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -41,9 +37,6 @@ class MainActivity : Activity() {
     private lateinit var locations: LocationManager
     private var currentLocation: Location? = null
     private var currentAddress = "המיקום עדיין לא עודכן"
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
-    private var pageIsMap = false
     private var pendingAction: (() -> Unit)? = null
 
     private val black = Color.rgb(5, 5, 7)
@@ -67,8 +60,6 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        tts?.stop()
-        tts?.shutdown()
         io.shutdownNow()
         super.onDestroy()
     }
@@ -187,7 +178,7 @@ class MainActivity : Activity() {
             gap(this, 8)
             addView(text(currentAddress, 16f))
             gap(this, 12)
-            addView(button("פתיחת תפריט מיקום ומפה", true) { openMap() })
+            addView(button("עדכון המיקום עכשיו", true) { getLocation { home() } })
         }
         card(root, addressBox)
         gap(root, 14)
@@ -205,76 +196,6 @@ class MainActivity : Activity() {
         card(root, settingsBox)
         gap(root, 18)
         root.addView(text("מומלץ להגדיר ולבדוק מראש את המספרים ואת הרשאות המכשיר.", 12f, gray))
-        show(root)
-    }
-
-    private fun openMap() {
-        pageIsMap = true
-        if (!hasLocation()) {
-            permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1) {
-                getLocation { mapPage() }
-            }
-        } else {
-            mapPage()
-            getLocation { if (pageIsMap) mapPage() }
-        }
-    }
-
-    private fun mapPage() {
-        pageIsMap = true
-        val root = page("המיקום הנוכחי", true)
-        root.addView(text("הכתובת המדויקת שלך", 14f, silver))
-        gap(root, 8)
-        card(root, text(currentAddress, 22f, white, true))
-        gap(root, 12)
-        root.addView(button("עדכון מיקום עכשיו", true) {
-            permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1) {
-                getLocation { mapPage() }
-            }
-        })
-        gap(root, 18)
-        root.addView(text("מפה בגווני שחור", 17f, white, true))
-        gap(root, 8)
-
-        val loc = currentLocation
-        if (loc == null) {
-            card(root, text("עדיין אין נתוני מיקום. לחץ על עדכון מיקום כדי לקבל כתובת ולהציג מפה.", 14f, silver))
-        } else {
-            val lat = String.format(Locale.US, "%.6f", loc.latitude)
-            val lon = String.format(Locale.US, "%.6f", loc.longitude)
-            val html = """
-                <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-                <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
-                <style>html,body,#map{height:100%;margin:0;background:#111}.leaflet-control-attribution{background:#000b!important;color:#aaa!important}.leaflet-control-attribution a{color:#ddd!important}</style>
-                </head><body><div id="map"></div><script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-                <script>
-                try {
-                  const m=L.map('map',{zoomControl:true}).setView([$lat,$lon],18);
-                  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{subdomains:'abcd',maxZoom:20,attribution:'&copy; OpenStreetMap &copy; CARTO'}).addTo(m);
-                  L.marker([$lat,$lon]).addTo(m).bindPopup('המיקום שלך').openPopup();
-                } catch(e) { document.body.innerHTML='<div style="color:white;padding:20px;font-family:sans-serif">לא ניתן לטעון מפה. השתמש בכפתור פתיחת מפה חיצונית.</div>'; }
-                </script></body></html>
-            """.trimIndent()
-            val web = WebView(this).apply {
-                setBackgroundColor(dark)
-                settings.javaScriptEnabled = true
-                settings.domStorageEnabled = true
-                settings.loadsImagesAutomatically = true
-                webViewClient = WebViewClient()
-                loadDataWithBaseURL("https://www.govmap.gov.il/", html, "text/html", "UTF-8", null)
-            }
-            root.addView(web, LinearLayout.LayoutParams(-1, d(350)))
-            gap(root, 8)
-            root.addView(button("פתיחת המפה באפליקציית מפות", false) {
-                try {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/maps/search/?api=1&query=$lat,$lon")))
-                } catch (_: Exception) { toast("לא ניתן לפתוח מפה חיצונית") }
-            })
-            gap(root, 8)
-            root.addView(text("המפה אינה דורשת מפתח API. נדרשת גישה לאינטרנט. © OpenStreetMap, CARTO", 11f, gray))
-        }
-        gap(root, 14)
-        root.addView(button("חזרה למסך הראשי") { home() })
         show(root)
     }
 
@@ -297,9 +218,9 @@ class MainActivity : Activity() {
 
         root.addView(text("נוסח הודעת החירום", 15f, white, true))
         gap(root, 6)
-        root.addView(text("משתנים זמינים: {address}, {lat}, {lon}, {map}", 12f, silver))
+        root.addView(text("משתנים זמינים: {address}, {lat}, {lon}", 12f, silver))
         gap(root, 6)
-        val defaultMessage = "אני זקוק/ה לעזרה. המיקום שלי: {address}\nמפה: {map}"
+        val defaultMessage = "אני זקוק/ה לעזרה. המיקום שלי: {address}\nקואורדינטות GPS: {lat}, {lon}\nאשמח שתתקשרו ל*5172"
         val messageField = edit(prefs.getString("message_template", defaultMessage).orEmpty(), defaultMessage, android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE, true)
         root.addView(messageField, LinearLayout.LayoutParams(-1, d(140)))
         gap(root, 20)
@@ -357,9 +278,22 @@ class MainActivity : Activity() {
                 .setPositiveButton("פתיחת הגדרות") { _, _ -> settings() }.show()
             return
         }
+        toast("התראת החירום הופעלה. מקבל מיקום ושולח הודעה…")
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
         permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS), 2) {
-            getLocation { doEmergency(number) }
+            val last = try {
+                locations.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+                    ?: locations.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            } catch (_: Exception) { null }
+            if (last != null) {
+                currentLocation = last
+                currentAddress = "מיקום GPS: " + String.format(Locale.US, "%.6f", last.latitude) + ", " + String.format(Locale.US, "%.6f", last.longitude)
+                doEmergency(number)
+                getLocation { /* refresh location for next use */ }
+            } else {
+                getLocation { doEmergency(number) }
+            }
         }
     }
 
@@ -382,12 +316,12 @@ class MainActivity : Activity() {
                 .setPositiveButton("לחייג בכל זאת") { _, _ -> call(number) }.show()
             return
         }
-        val map = "https://maps.google.com/?q=${loc.latitude},${loc.longitude}"
-        val template = prefs.getString("message_template", null) ?: "אני זקוק/ה לעזרה. המיקום שלי: {address}\nמפה: {map}"
-        val sms = template.replace("{address}", currentAddress)
+        val template = prefs.getString("message_template", null) ?: "אני זקוק/ה לעזרה. המיקום שלי: {address}\nקואורדינטות GPS: {lat}, {lon}\nאשמח שתתקשרו ל*5172"
+        var sms = template.replace("{address}", currentAddress)
             .replace("{lat}", String.format(Locale.US, "%.6f", loc.latitude))
             .replace("{lon}", String.format(Locale.US, "%.6f", loc.longitude))
-            .replace("{map}", map)
+            .replace("{map}", "")
+        if (!sms.contains("אשמח שתתקשרו ל*5172")) sms += "\nאשמח שתתקשרו ל*5172"
 
         var sent = 0
         var failed = 0
@@ -413,22 +347,6 @@ class MainActivity : Activity() {
         }
         toast(status)
         call(number)
-    }
-
-    private fun speakAndCall(number: String) {
-        val engine = tts
-        if (engine == null || !ttsReady) {
-            call(number)
-            return
-        }
-        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(id: String?) = Unit
-            override fun onDone(id: String?) { runOnUiThread { call(number) } }
-            @Deprecated("Deprecated in Android API")
-            override fun onError(id: String?) { runOnUiThread { call(number) } }
-        })
-        val result = engine.speak("המיקום הנוכחי שלך: $currentAddress", TextToSpeech.QUEUE_FLUSH, null, "emergency-location")
-        if (result == TextToSpeech.ERROR) call(number)
     }
 
     private fun call(number: String) {
@@ -524,6 +442,8 @@ class MainActivity : Activity() {
 
     private fun resolveAddress(location: Location, done: () -> Unit) {
         currentLocation = location
+        currentAddress = "מיקום GPS: " + String.format(Locale.US, "%.6f", location.latitude) + ", " + String.format(Locale.US, "%.6f", location.longitude)
+        done()
         io.execute {
             val address = try {
                 if (!Geocoder.isPresent()) null else {
@@ -548,9 +468,8 @@ class MainActivity : Activity() {
                     }
                 }
             } catch (_: Exception) { null }
-            runOnUiThread {
-                currentAddress = address ?: "לא התקבלה כתובת רחוב מדויקת; המיקום יישלח לפי GPS"
-                done()
+            if (!address.isNullOrBlank()) runOnUiThread {
+                currentAddress = address
             }
         }
     }
