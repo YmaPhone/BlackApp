@@ -19,6 +19,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.CancellationSignal
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.telephony.SmsManager
 import android.view.Gravity
 import android.view.View
@@ -45,6 +48,7 @@ class MainActivity : Activity() {
     private var pendingAction: (() -> Unit)? = null
     private var mapView: MapView? = null
     private var locationMarker: Marker? = null
+    private var locationRequestInProgress = false
 
     private val black = Color.rgb(5, 5, 7)
     private val dark = Color.rgb(15, 15, 18)
@@ -103,8 +107,24 @@ class MainActivity : Activity() {
             background = shape(if (primary) pale else panel, 16, if (primary) null else gray)
             setPadding(d(12), d(12), d(12), d(12))
             minHeight = d(52)
-            setOnClickListener { if (prefs.getBoolean("haptic_enabled", true)) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); click() }
+            setOnClickListener { vibrateIfEnabled(); click() }
         }
+
+    private fun vibrateIfEnabled() {
+        if (!prefs.getBoolean("haptic_enabled", true)) return
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (vibrator.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) vibrator.vibrate(VibrationEffect.createOneShot(35, VibrationEffect.DEFAULT_AMPLITUDE))
+                else @Suppress("DEPRECATION") vibrator.vibrate(35)
+            }
+        } catch (_: Exception) { }
+    }
 
     private fun page(title: String, back: Boolean = false): LinearLayout {
         val content = LinearLayout(this).apply {
@@ -167,7 +187,7 @@ class MainActivity : Activity() {
                 setStroke(d(3), pale)
             }
             elevation = d(10).toFloat()
-            setOnClickListener { startEmergency() }
+            setOnClickListener { vibrateIfEnabled(); startEmergency() }
         }
         sos.addView(help, LinearLayout.LayoutParams(d(218), d(218)))
         gap(sos, 16)
@@ -234,24 +254,51 @@ class MainActivity : Activity() {
         }
         root.addView(mapContainer, LinearLayout.LayoutParams(-1, -2))
         gap(root, 12)
-        root.addView(text(currentAddress, 14f, white))
+        val addressLabel = text(currentAddress, 14f, white)
+        root.addView(addressLabel)
         gap(root, 10)
-        root.addView(button("עדכון המיקום והסימון במפה", true) {
-            if (!hasLocation()) {
-                permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1) {
-                    getLocation { updateMapMarker(map) }
+        val mapControls = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        mapControls.addView(button("+", true) {
+            map.controller.zoomIn()
+        }, LinearLayout.LayoutParams(0, d(50), 1f).apply { marginEnd = d(6) })
+        mapControls.addView(button("−", true) {
+            map.controller.zoomOut()
+        }, LinearLayout.LayoutParams(0, d(50), 1f).apply { marginEnd = d(6) })
+        mapControls.addView(button("המיקום שלי", false) {
+            requestPreciseLocation {
+                getLocation { loc ->
+                    addressLabel.text = currentAddress
+                    if (loc != null) updateMapMarker(map)
                 }
-            } else getLocation { updateMapMarker(map) }
+            }
+        }, LinearLayout.LayoutParams(0, d(50), 1.5f))
+        root.addView(mapControls)
+        gap(root, 8)
+        root.addView(button("עדכון מיקום מדויק", true) {
+            requestPreciseLocation {
+                getLocation { loc ->
+                    addressLabel.text = currentAddress
+                    if (loc != null) updateMapMarker(map)
+                }
+            }
         })
         gap(root, 8)
-        root.addView(text("מפת OpenStreetMap של אזור ישראל. נדרש חיבור לאינטרנט לטעינת המפה.", 12f, silver))
+        root.addView(text("המפה מציגה את אזור ישראל. להפעלת מיקום מדויק יש לאשר הרשאת מיקום מדויקת ולהפעיל GPS.", 12f, silver))
         show(root)
-        val loc = currentLocation
-        if (loc != null) updateMapMarker(map)
-        else if (hasLocation()) getLocation { updateMapMarker(map) }
+        requestPreciseLocation {
+            getLocation { loc ->
+                addressLabel.text = currentAddress
+                if (loc != null) updateMapMarker(map)
+            }
+        }
     }
 
     private fun updateMapMarker(map: MapView) {
+        if (mapView !== map || isFinishing || isDestroyed) return
         val loc = currentLocation
         if (loc == null) {
             toast("לא התקבל מיקום. בדוק שה-GPS פעיל ונסה שוב.")
@@ -367,7 +414,7 @@ class MainActivity : Activity() {
             return
         }
         toast("התראת החירום הופעלה. מקבל מיקום ושולח הודעה…")
-        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+        vibrateIfEnabled()
         permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION,
             Manifest.permission.CALL_PHONE, Manifest.permission.SEND_SMS), 2) {
             val last = try {
@@ -468,57 +515,84 @@ class MainActivity : Activity() {
         checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
             checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-    private fun getLocation(done: () -> Unit) {
-        if (!hasLocation()) {
-            toast("נדרשת הרשאת מיקום")
-            done()
-            return
-        }
-        val provider = try {
-            when {
-                locations.isProviderEnabled(LocationManager.GPS_PROVIDER) -> LocationManager.GPS_PROVIDER
-                locations.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
-                else -> null
-            }
-        } catch (_: Exception) { null }
-        if (provider == null) {
-            toast("שירותי המיקום כבויים")
-            done()
-            return
-        }
-        val accept: (Location?) -> Unit = { found ->
-            if (found != null) resolveAddress(found, done)
-            else {
-                val last = try { locations.getLastKnownLocation(provider) } catch (_: Exception) { null }
-                if (last != null) resolveAddress(last, done) else {
-                    toast("לא התקבל מיקום. בדוק GPS ונסה שוב.")
-                    done()
-                }
+    private fun hasPreciseLocation() =
+        checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun requestPreciseLocation(action: () -> Unit) {
+        if (hasPreciseLocation()) {
+            action()
+        } else {
+            permissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), 1) {
+                if (hasPreciseLocation()) action()
+                else toast("כדי להציג מיקום מדויק, יש לבחור הרשאת מיקום מדויק בהגדרות האפליקציה.")
             }
         }
+    }
+
+    private fun getLocation(done: (Location?) -> Unit) {
+        if (!hasPreciseLocation()) {
+            toast("נדרשת הרשאת מיקום מדויק")
+            done(null)
+            return
+        }
+        if (locationRequestInProgress) {
+            toast("עדכון מיקום כבר מתבצע, נסה שוב בעוד רגע")
+            done(null)
+            return
+        }
+        val providers = try {
+            listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
+                .filter { locations.isProviderEnabled(it) }
+        } catch (_: Exception) { emptyList() }
+        if (providers.isEmpty()) {
+            toast("שירותי המיקום כבויים. הפעל GPS ונסה שוב.")
+            done(null)
+            return
+        }
+        locationRequestInProgress = true
+        var completed = false
+        fun finish(found: Location?) {
+            if (completed) return
+            completed = true
+            locationRequestInProgress = false
+            if (found != null) resolveAddress(found) {
+                if (!isFinishing && !isDestroyed) done(currentLocation)
+            } else {
+                toast("לא התקבל מיקום חדש. בדוק שה-GPS פעיל ונסה שוב.")
+                done(null)
+            }
+        }
+        val requestProvider = providers.first()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                locations.getCurrentLocation(provider, CancellationSignal(), mainExecutor) { accept(it) }
+                locations.getCurrentLocation(requestProvider, CancellationSignal(), mainExecutor) { result ->
+                    if (result != null) finish(result)
+                    else if (providers.size > 1) {
+                        try {
+                            locations.getCurrentLocation(providers[1], CancellationSignal(), mainExecutor) { finish(it) }
+                        } catch (_: SecurityException) { finish(null) }
+                        catch (_: Exception) { finish(null) }
+                    } else finish(null)
+                }
             } else {
                 @Suppress("DEPRECATION")
-                val last = locations.getLastKnownLocation(provider)
-                if (last != null) accept(last) else {
-                    @Suppress("DEPRECATION")
-                    locations.requestSingleUpdate(provider, object : LocationListener {
-                        override fun onLocationChanged(location: Location) = accept(location)
-                        @Deprecated("Deprecated in Android API") override fun onStatusChanged(p: String?, s: Int, b: Bundle?) = Unit
-                        override fun onProviderEnabled(p: String) = Unit
-                        override fun onProviderDisabled(p: String) = Unit
-                    }, Looper.getMainLooper())
-                }
+                locations.requestSingleUpdate(requestProvider, object : LocationListener {
+                    override fun onLocationChanged(location: Location) = finish(location)
+                    @Deprecated("Deprecated in Android API") override fun onStatusChanged(p: String?, s: Int, b: Bundle?) = Unit
+                    override fun onProviderEnabled(p: String) = Unit
+                    override fun onProviderDisabled(p: String) = Unit
+                }, Looper.getMainLooper())
             }
+        } catch (_: SecurityException) {
+            finish(null)
+            toast("אין הרשאת מיקום מדויק")
         } catch (_: Exception) {
-            toast("לא ניתן לקבל מיקום כרגע")
-            done()
+            finish(null)
         }
     }
 
     private fun resolveAddress(location: Location, done: () -> Unit) {
+        if (isFinishing || isDestroyed) return
         currentLocation = location
         val coordinates = "מיקום GPS: " + String.format(Locale.US, "%.6f", location.latitude) + ", " + String.format(Locale.US, "%.6f", location.longitude)
         currentAddress = coordinates
