@@ -103,7 +103,7 @@ class MainActivity : Activity() {
             background = shape(if (primary) pale else panel, 16, if (primary) null else gray)
             setPadding(d(12), d(12), d(12), d(12))
             minHeight = d(52)
-            setOnClickListener { click() }
+            setOnClickListener { if (prefs.getBoolean("haptic_enabled", true)) performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP); click() }
         }
 
     private fun page(title: String, back: Boolean = false): LinearLayout {
@@ -211,15 +211,14 @@ class MainActivity : Activity() {
         root.addView(text("מפה חיה עם סימון המיקום הנוכחי", 14f, silver))
         gap(root, 10)
         val map = MapView(this).apply {
-            setTileSource(XYTileSource(
-                "CartoDark", 0, 19, 256, ".png",
-                arrayOf("https://basemaps.cartocdn.com/dark_all/"),
-                "© OpenStreetMap contributors © CARTO"
-            ))
+            setTileSource(org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
             setMultiTouchControls(true)
             controller.setZoom(15.5)
             setBuiltInZoomControls(false)
             setTilesScaledToDpi(true)
+            setScrollableAreaLimitDouble(org.osmdroid.util.BoundingBox(33.5, 36.0, 29.0, 34.0))
+            minZoomLevel = 6.0
+            maxZoomLevel = 19.0
         }
         mapView?.onDetach()
         mapView = map
@@ -228,7 +227,7 @@ class MainActivity : Activity() {
             background = shape(dark, 18, gray)
             clipToOutline = true
             addView(map, LinearLayout.LayoutParams(-1, d(390)))
-            addView(text("© OpenStreetMap contributors · © CARTO", 10f, silver).apply {
+            addView(text("© OpenStreetMap contributors", 10f, silver).apply {
                 gravity = Gravity.CENTER
                 setPadding(d(8), d(6), d(8), d(6))
             })
@@ -245,7 +244,7 @@ class MainActivity : Activity() {
             } else getLocation { updateMapMarker(map) }
         })
         gap(root, 8)
-        root.addView(text("המפה זקוקה לחיבור לאינטרנט כדי לטעון את האריחים. אפשר להזיז, להגדיל ולהקטין אותה.", 12f, silver))
+        root.addView(text("מפת OpenStreetMap של אזור ישראל. נדרש חיבור לאינטרנט לטעינת המפה.", 12f, silver))
         show(root)
         val loc = currentLocation
         if (loc != null) updateMapMarker(map)
@@ -284,6 +283,13 @@ class MainActivity : Activity() {
 
     private fun settings() {
         val root = page("הגדרות חירום", true)
+        root.addView(text("משוב רטט בלחיצה על כפתורים", 15f, white, true))
+        gap(root, 6)
+        root.addView(button(if (prefs.getBoolean("haptic_enabled", true)) "רטט בלחיצה: מופעל" else "רטט בלחיצה: כבוי") {
+            prefs.edit().putBoolean("haptic_enabled", !prefs.getBoolean("haptic_enabled", true)).apply()
+            settings()
+        })
+        gap(root, 18)
         root.addView(text("המספר שאליו האפליקציה תחייג", 15f, white, true))
         gap(root, 6)
         val phone = edit(prefs.getString("call_number", "").orEmpty(), "מספר טלפון", android.text.InputType.TYPE_CLASS_PHONE, false)
@@ -514,36 +520,45 @@ class MainActivity : Activity() {
 
     private fun resolveAddress(location: Location, done: () -> Unit) {
         currentLocation = location
-        currentAddress = "מיקום GPS: " + String.format(Locale.US, "%.6f", location.latitude) + ", " + String.format(Locale.US, "%.6f", location.longitude)
-        done()
-        io.execute {
-            val address = try {
-                if (!Geocoder.isPresent()) null else {
-                    val geocoder = Geocoder(this, Locale("he", "IL"))
-                    @Suppress("DEPRECATION")
-                    val found: List<Address>? = geocoder.getFromLocation(location.latitude, location.longitude, 3)
-                    val item = found?.firstOrNull { !it.thoroughfare.isNullOrBlank() && !it.subThoroughfare.isNullOrBlank() }
-                        ?: found?.firstOrNull { !it.thoroughfare.isNullOrBlank() }
-                        ?: found?.firstOrNull()
-                    if (item == null) null else {
-                        val street = item.thoroughfare?.takeIf { it.isNotBlank() }
-                        val number = item.subThoroughfare?.takeIf { it.isNotBlank() }
-                        val city = (item.locality ?: item.subAdminArea ?: item.adminArea)?.takeIf { it.isNotBlank() }
-                        val neighborhood = item.subLocality?.takeIf { it.isNotBlank() }
-                        val line = listOfNotNull(street, number).joinToString(" ")
-                        val parts = listOfNotNull(line.takeIf { it.isNotBlank() }, neighborhood, city).distinct()
-                        when {
-                            parts.isNotEmpty() -> parts.joinToString(", ")
-                            !item.getAddressLine(0).isNullOrBlank() -> item.getAddressLine(0)
-                            else -> null
-                        }
-                    }
-                }
-            } catch (_: Exception) { null }
-            if (!address.isNullOrBlank()) runOnUiThread {
-                currentAddress = address
+        val coordinates = "מיקום GPS: " + String.format(Locale.US, "%.6f", location.latitude) + ", " + String.format(Locale.US, "%.6f", location.longitude)
+        currentAddress = coordinates
+        fun finish(address: String?) {
+            runOnUiThread {
+                currentAddress = address?.takeIf { it.isNotBlank() } ?: coordinates
+                done()
             }
         }
+        if (!Geocoder.isPresent()) { finish(null); return }
+        try {
+            val geocoder = Geocoder(this, Locale("he", "IL"))
+            if (Build.VERSION.SDK_INT >= 33) {
+                geocoder.getFromLocation(location.latitude, location.longitude, 5, object : Geocoder.GeocodeListener {
+                    override fun onGeocode(results: MutableList<Address>) { finish(formatAddress(results, coordinates)) }
+                    override fun onError(errorMessage: String?) { finish(null) }
+                })
+            } else {
+                io.execute {
+                    val found = try {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocation(location.latitude, location.longitude, 5)
+                    } catch (_: Exception) { null }
+                    finish(formatAddress(found, coordinates))
+                }
+            }
+        } catch (_: Exception) { finish(null) }
+    }
+
+    private fun formatAddress(found: List<Address>?, fallback: String): String {
+        val item = found?.firstOrNull { !it.thoroughfare.isNullOrBlank() && !it.subThoroughfare.isNullOrBlank() }
+            ?: found?.firstOrNull { !it.thoroughfare.isNullOrBlank() }
+            ?: found?.firstOrNull() ?: return fallback
+        val street = item.thoroughfare?.takeIf { it.isNotBlank() }
+        val number = item.subThoroughfare?.takeIf { it.isNotBlank() }
+        val neighborhood = item.subLocality?.takeIf { it.isNotBlank() }
+        val city = (item.locality ?: item.subAdminArea ?: item.adminArea)?.takeIf { it.isNotBlank() }
+        val line = listOfNotNull(street, number).joinToString(" ")
+        val parts = listOfNotNull(line.takeIf { it.isNotBlank() }, neighborhood, city).distinct()
+        return if (parts.isNotEmpty()) parts.joinToString(", ") else item.getAddressLine(0)?.takeIf { it.isNotBlank() } ?: fallback
     }
 
 
