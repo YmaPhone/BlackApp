@@ -141,7 +141,6 @@ class MainActivity : Activity() {
     }
 
     private fun home() {
-        pageIsMap = false
         val root = page("צבע שחור")
         root.addView(text("עזרה מהירה במצב חירום", 15f, silver))
         gap(root, 22)
@@ -295,16 +294,6 @@ class MainActivity : Activity() {
                 getLocation { doEmergency(number) }
             }
         }
-    }
-
-    private fun emergencyConfirmation(number: String) {
-        val list = recipients()
-        val map = currentLocation?.let { "https://maps.google.com/?q=${it.latitude},${it.longitude}" }
-        val locationWarning = if (currentLocation == null) "\n\nלא התקבל מיקום עדכני; לא יישלח SMS עם מיקום." else ""
-        val details = "לאחר האישור יישלח SMS ל-${list.size} אנשי קשר ותופעל שיחה למספר $number.\n\nמיקום: $currentAddress\n${map ?: ""}$locationWarning\n\nלהמשיך?"
-        AlertDialog.Builder(this).setTitle("אישור פעולת חירום").setMessage(details)
-            .setNegativeButton("ביטול", null)
-            .setPositiveButton("שליחת הודעות וחיוג") { _, _ -> doEmergency(number) }.show()
     }
 
     private fun doEmergency(number: String) {
